@@ -94,3 +94,10 @@ tfoot tr td:first-child { text-align:right; color:var(--muted); }
     .bar-summary { flex:1 1 100%; flex-direction:row; justify-content:space-between; align-items:center; }
     .action-bar .add-row, .action-bar .download, .action-bar .share { flex:1 1 0; min-width:0; padding:6px 4px; font-size:.8rem; line-height:1.2; }
 }
+
+/* Upload report */
+.upload-status { white-space:pre-line; text-align:left; }
+.upload-status.error, .upload-status.warning, .upload-status.success { padding:12px 14px; border-radius:8px; border-left:4px solid; margin:0 0 12px; max-height:220px; overflow:auto; }
+.upload-status.error { background:#fdecef; border-color:var(--red); color:#8c1424; }
+.upload-status.warning { background:#fff6e0; border-color:#c98a00; color:#6b4a00; }
+.upload-status.success { background:#e8f5ee; border-color:#157347; color:#0f5132; }
