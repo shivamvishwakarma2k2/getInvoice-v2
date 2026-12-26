@@ -1,4 +1,3 @@
-
 // Set default date to today
 const today = new Date().toLocaleDateString("en-CA"); // local date, not UTC
 document.getElementById("invoiceDate").value = today;
@@ -354,32 +353,57 @@ function toNumber(cell) {
     const text = String(cell).replace(/₹|rs\.?|,|\s/gi, "");
     if (text === "") return "";
     const n = Number(text);
-    return n >= 0 ? n : NaN;
+    return Number.isFinite(n) && n >= 0 ? n : NaN;
 }
 
+// Checks every row and records why a row is wrong
 function importRows(table) {
     const clean = (c) => String(c).toLowerCase().replace(/\(.*?\)|₹/g, "").trim();
     const headerAt = table.findIndex((r) => r.map(clean).includes("particulars"));
     if (headerAt === -1) throw new Error('No "Particulars" column found. Use the Sample Excel format.');
 
     const header = table[headerAt].map(clean);
+    const missing = COLUMNS.filter((name) => !header.includes(name.toLowerCase()));
+    if (missing.length) throw new Error(`Missing column: ${missing.join(", ")}. Use the Sample Excel format.`);
     const index = COLUMNS.map((name) => header.indexOf(name.toLowerCase()));
     const items = [];
-    const skipped = [];
+    const errors = [];
+    const warnings = [];
 
     table.slice(headerAt + 1).forEach((cells, i) => {
-        const [name, qty, rate, amount] = index.map((c) => (c === -1 ? "" : cells[c] ?? ""));
-        const text = String(name).trim();
-        if ([name, qty, rate, amount].every((v) => String(v).trim() === "")) return;
-        if (/^(total( amount)?|advance( paid)?|final payable)$/i.test(text)) return;
-        const numbers = [qty, rate, amount].map(toNumber);
-        if (!text || numbers.some(Number.isNaN)) {
-            skipped.push(headerAt + i + 2); // Excel row number
+        const raw = index.map((c) => String(cells[c] ?? "").trim());
+        const [name, ...values] = raw;
+        if (raw.every((v) => v === "")) return;
+        if (/^(total( amount)?|advance( paid)?|final payable)$/i.test(name)) return;
+
+        const rowNo = headerAt + i + 2; // Excel row number
+        const [qty, rate, amount] = values.map(toNumber);
+        const problems = [];
+        if (!name) problems.push("Particulars is empty");
+        [qty, rate, amount].forEach((n, k) => {
+            if (Number.isNaN(n)) problems.push(`${COLUMNS[k + 1]} "${values[k]}" must be a number, 0 or more`);
+        });
+        const calculated = values[0] !== "" && values[1] !== "";
+        if (!calculated && values[2] === "") problems.push("enter Amount, or both Quantity and Rate");
+
+        if (problems.length) {
+            errors.push(`Row ${rowNo}: ${problems.join("; ")}`);
             return;
         }
-        items.push([text, ...numbers]);
+        if (calculated && amount !== "" && toPaise(amount) !== linePaise(qty, rate)) {
+            warnings.push(`Row ${rowNo}: Amount ${money(amount)} replaced by ${qty} x ${rate} = ${money(linePaise(qty, rate) / 100)}`);
+        }
+        items.push([name, qty, rate, amount]);
     });
-    return { items, skipped };
+    return { items, errors, warnings };
+}
+
+// Message under the Upload button
+function showReport(lines, type) {
+    const status = document.getElementById("uploadStatus");
+    status.textContent = lines.join("\n");
+    status.className = `upload-status ${type}`;
+    status.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function addItem([name, qty, rate, amount]) {
@@ -395,14 +419,24 @@ function addItem([name, qty, rate, amount]) {
 document.getElementById("excelFile").addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) return;
-    const status = document.getElementById("uploadStatus");
     try {
         if (!window.XLSX) throw new Error("Excel library did not load. Check your internet and refresh.");
         const book = XLSX.read(await file.arrayBuffer());
         const sheet = book.Sheets[book.SheetNames[0]];
         const table = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", range: "A1:" + (sheet["!ref"] || "A1").split(":").pop() });
-        const { items, skipped } = importRows(table);
-        if (!items.length) throw new Error("No valid items found in the file.");
+        const { items, errors, warnings } = importRows(table);
+        if (!items.length) {
+            throw new Error(["No valid items found in the file.", ...errors].join("\n"));
+        }
+        if (errors.length) {
+            const shown = errors.slice(0, 10).join("\n") + (errors.length > 10 ? "\n..." : "");
+            const goAhead = confirm(`${errors.length} row(s) have errors:\n\n${shown}\n\nOK: add only the ${items.length} correct rows\nCancel: add nothing, so you can fix the file`);
+            if (!goAhead) {
+                showReport(["Nothing added. Fix these rows and upload again:", ...errors], "error");
+                event.target.value = "";
+                return;
+            }
+        }
 
         // Remove untouched blank rows, keep anything already typed
         document.querySelectorAll("#invoiceTable tbody tr").forEach((row) => {
@@ -412,10 +446,12 @@ document.getElementById("excelFile").addEventListener("change", async (event) =>
         items.forEach(addItem);
         updateRowNumbers();
         updateGrandTotal();
-        status.textContent = `${items.length} items added.` +
-            (skipped.length ? ` Skipped Excel rows ${skipped.join(", ")}: check the name and numbers.` : "");
+        const lines = [`${items.length} items added.`];
+        if (errors.length) lines.push(`Not added (${errors.length}):`, ...errors);
+        if (warnings.length) lines.push("Please check:", ...warnings);
+        showReport(lines, errors.length ? "error" : warnings.length ? "warning" : "success");
     } catch (error) {
-        status.textContent = "Upload failed. " + error.message;
+        showReport(["Upload failed. " + error.message], "error");
     }
     event.target.value = ""; // allow the same file again
 });
@@ -464,6 +500,7 @@ function newBill() {
     document.getElementById("invoiceDate").value = new Date().toLocaleDateString("en-CA");
     document.querySelector("#invoiceTable tbody").innerHTML = "";
     document.getElementById("uploadStatus").textContent = "";
+    document.getElementById("uploadStatus").className = "upload-status";
     addNewRow();
     updateGrandTotal();
 }
